@@ -1,0 +1,72 @@
+# Render Blueprint: API (Docker, gunicorn) + Postgres + Key Value (Redis) + static frontend.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo. Render asks for the
+# `sync: false` values on the first deploy (see README "Deploy").
+#
+# Free-plan notes: the API sleeps after ~15 min idle (first request then takes ~1 min),
+# and a free Postgres database expires after 30 days.
+
+databases:
+  - name: spotter-db
+    plan: free
+    databaseName: spotter
+    user: spotter
+    postgresMajorVersion: "16"
+    ipAllowList: [] # internal connections only
+
+services:
+  - type: keyvalue
+    name: spotter-redis
+    plan: free
+    maxmemoryPolicy: allkeys-lru # it's only a cache
+    ipAllowList: [] # internal connections only
+
+  - type: web
+    name: spotter-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health/
+    buildFilter:
+      paths: ["backend/**"]
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      # RENDER_EXTERNAL_HOSTNAME (set by Render) is added to ALLOWED_HOSTS automatically.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: spotter-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: spotter-redis
+          property: connectionString
+      - key: WEB_CONCURRENCY
+        value: "2"
+      - key: ORS_API_KEY
+        sync: false # your OpenRouteService key
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false # the frontend's origin, e.g. https://spotter-web.onrender.com
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false # same as CORS_ALLOWED_ORIGINS
+
+  - type: web
+    name: spotter-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    buildFilter:
+      paths: ["frontend/**"]
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false # the API's URL, e.g. https://spotter-api.onrender.com
+      - key: VITE_MAP_STYLE_URL
+        sync: false # optional; empty uses the free OpenFreeMap Positron style

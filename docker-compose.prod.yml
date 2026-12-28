@@ -1,0 +1,85 @@
+# Production-like stack: gunicorn API + nginx serving the built SPA.
+# It mirrors the hosted setup (frontend and API on different origins), so CORS and
+# the build-time VITE_API_BASE_URL are exercised locally.
+#
+# Usage:  docker compose -f docker-compose.prod.yml up --build
+#   frontend http://localhost:8080   API http://localhost:8001/api/health/
+# It is a separate Compose project with its own ports and volume, so it can run
+# next to the dev stack.
+
+name: spotter-prod
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: spotter
+      POSTGRES_USER: spotter
+      POSTGRES_PASSWORD: ${PROD_POSTGRES_PASSWORD:-spotter-prod}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spotter -d spotter"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    # Only ORS_API_KEY (and optional overrides) are read from .env; everything that
+    # makes this a production config is set explicitly below and wins over .env.
+    env_file: .env
+    environment:
+      DJANGO_DEBUG: "false"
+      DJANGO_SECRET_KEY: ${PROD_DJANGO_SECRET_KEY:-local-prod-check-not-secret}
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      # Served over plain http locally, so secure-only cookies would never be sent.
+      DJANGO_SECURE_COOKIES: "false"
+      CORS_ALLOWED_ORIGINS: http://localhost:${PROD_WEB_PORT:-8080}
+      CSRF_TRUSTED_ORIGINS: http://localhost:${PROD_WEB_PORT:-8080}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: spotter
+      POSTGRES_USER: spotter
+      POSTGRES_PASSWORD: ${PROD_POSTGRES_PASSWORD:-spotter-prod}
+      REDIS_URL: redis://redis:6379/0
+      PORT: "8000"
+    ports:
+      - "${PROD_API_PORT:-8001}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      target: prod
+      args:
+        # Baked into the bundle at build time; the browser calls the API directly.
+        VITE_API_BASE_URL: http://localhost:${PROD_API_PORT:-8001}
+        VITE_MAP_STYLE_URL: ${VITE_MAP_STYLE_URL:-}
+    ports:
+      - "${PROD_WEB_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

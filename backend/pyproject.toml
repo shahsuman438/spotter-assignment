@@ -1,0 +1,22 @@
+# Tool configuration only; dependencies live in requirements*.txt.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "DJ", "SIM", "RUF"]
+# En dashes are deliberate: ranges like "35–44 mph" mirror the assessment PDF.
+allowed-confusables = ["–"]
+# RUF012 fires on idiomatic Django/DRF class attributes (Meta.ordering, throttle_classes).
+ignore = ["RUF012"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["test_*.py"]
+addopts = "-ra --strict-markers"
+filterwarnings = [
+    # Tests never run collectstatic, so STATIC_ROOT doesn't exist.
+    "ignore:No directory at:UserWarning:whitenoise",
+]
